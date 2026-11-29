@@ -274,15 +274,23 @@ void install_term_handler(void) {
   }
 
   const char *tmpdir = getenv("R_SESSION_TMPDIR");
-  if (!tmpdir) {
+  if (!tmpdir || !tmpdir[0]) {
     return;
   }
 
-  // Capture paths now so the signal handler needs no getenv()
-  snprintf(tmpdir_buf, sizeof(tmpdir_buf), "%s", tmpdir);
   const char *rm_path = getenv("PROCESSX_RM_PATH");
-  snprintf(rm_path_buf, sizeof(rm_path_buf), "%s",
-           (rm_path && rm_path[0]) ? rm_path : "/bin/rm");
+  if (!rm_path || !rm_path[0]) {
+    rm_path = "/bin/rm";
+  }
+
+  // Capture paths now so the signal handler needs no getenv()
+  size_t tmpdir_len = strlen(tmpdir);
+  size_t rm_path_len = strlen(rm_path);
+  if (tmpdir_len >= sizeof(tmpdir_buf) || rm_path_len >= sizeof(rm_path_buf)) {
+    return;
+  }
+  memcpy(tmpdir_buf, tmpdir, tmpdir_len + 1);
+  memcpy(rm_path_buf, rm_path, rm_path_len + 1);
 
   struct sigaction sig = {{ 0 }};
   sig.sa_handler = term_handler;

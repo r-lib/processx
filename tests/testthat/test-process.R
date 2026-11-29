@@ -134,6 +134,81 @@ test_that("R process is installed with a SIGTERM cleanup handler", {
   expect_true(dir.exists(p_temp_dir))
 })
 
+test_that("SIGTERM cleanup handler skips overlong paths without truncating", {
+  skip_on_os("windows")
+  skip_if(is_asan())
+  skip_if(is_ubsan())
+  skip_if(is_valgrind())
+
+  so_dir <- withr::local_tempdir()
+  so <- file.path(so_dir, paste0("client", .Platform$dynlib.ext))
+  arch <- paste0("arch-", .Platform$r_arch)
+  writeBin(client[[arch]]$bytes, so)
+  child_tmp <- withr::local_tempdir()
+
+  run_with_client <- function(tmpdir, rm_path = NULL) {
+    env <- c(
+      "current",
+      TMPDIR = child_tmp,
+      PROCESSX_R_SIGTERM_CLEANUP = "true",
+      TEST_TMPDIR = tmpdir,
+      TEST_SO = so
+    )
+    if (!is.null(rm_path)) {
+      env[["PROCESSX_RM_PATH"]] <- rm_path
+    }
+    p <- process$new(
+      file.path(R.home("bin"), "Rscript"),
+      c(
+        "--vanilla",
+        "-e",
+        paste(
+          "Sys.setenv(R_SESSION_TMPDIR = Sys.getenv('TEST_TMPDIR'));",
+          "dyn.load(Sys.getenv('TEST_SO'));",
+          "cat('ready\\n'); flush.console();",
+          "Sys.sleep(60)"
+        )
+      ),
+      stdout = "|",
+      env = env
+    )
+    withr::defer(p$kill())
+    out <- character()
+    retry_until(function() {
+      out <<- c(out, p$read_output_lines())
+      "ready" %in% out
+    })
+    p$signal(ps::signals()$SIGTERM)
+    p$wait()
+    p
+  }
+
+  # Positive control: normal path is cleaned up on SIGTERM
+  dir_ok <- withr::local_tempdir()
+  file.create(file.path(dir_ok, "marker"))
+  run_with_client(dir_ok)
+  retry_until(function() !dir.exists(dir_ok))
+
+  # Overlong R_SESSION_TMPDIR must not be truncated and passed to rm -rf
+  dir_long_tmp <- withr::local_tempdir()
+  file.create(file.path(dir_long_tmp, "marker"))
+  p <- run_with_client(paste0(dir_long_tmp, strrep("/", 10000)))
+  expect_equal(p$get_exit_status(), -ps::signals()$SIGTERM)
+  Sys.sleep(0.2)
+  expect_true(dir.exists(dir_long_tmp))
+
+  # Overlong PROCESSX_RM_PATH must skip installing the handler
+  dir_long_rm <- withr::local_tempdir()
+  file.create(file.path(dir_long_rm, "marker"))
+  p <- run_with_client(
+    dir_long_rm,
+    rm_path = paste0(Sys.which("rm"), strrep("/", 10000))
+  )
+  expect_equal(p$get_exit_status(), -ps::signals()$SIGTERM)
+  Sys.sleep(0.2)
+  expect_true(dir.exists(dir_long_rm))
+})
+
 test_that("can kill process tree with SIGTERM", {
   # https://github.com/r-lib/callr/pull/250
   skip_if_not_installed("callr", "3.7.3.9001")
