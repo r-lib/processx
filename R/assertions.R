@@ -27,7 +27,7 @@ on_failure(is_flag) <- function(call, env) {
 }
 
 is_nonneg_numeric_scalar <- function(x) {
-  is.numeric(x) && length(x) == 1 && !is.na(x) && x >= 0
+  is.numeric(x) && length(x) == 1 && is.finite(x) && x >= 0
 }
 
 on_failure(is_nonneg_numeric_scalar) <- function(call, env) {

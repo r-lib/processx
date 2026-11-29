@@ -378,6 +378,62 @@ test_that("can kill process with grace", {
   expect_true(dir.exists(dir))
 })
 
+test_that("kill() validates grace and handles large/edge grace values", {
+  px <- get_tool("px")
+  p <- process$new(px, c("sleep", "10"))
+  withr::defer(p$kill())
+
+  for (bad in list(-1, Inf, -Inf, NA_real_, NaN, numeric(), c(0, 1), "0")) {
+    expect_error(p$kill(grace = bad))
+  }
+
+  # Large finite grace (> INT_MAX / 1000) clamps cleanly instead of overflowing
+  expect_true(p$kill(grace = 1e9))
+  expect_false(p$is_alive())
+  if (!is_windows()) {
+    expect_equal(p$get_exit_status(), -tools::SIGTERM)
+  }
+})
+
+test_that("c_processx_kill handles invalid/negative/NaN grace safely on Unix", {
+  skip_on_os("windows")
+  px <- get_tool("px")
+
+  # Negative and NaN grace must not turn into infinite waits in c_processx_wait()
+  for (val in list(-1, NaN, NA_real_, -Inf)) {
+    p <- process$new(
+      px,
+      c("sigterm", "ignore", "outln", "ready", "sleep", "10"),
+      stdout = "|"
+    )
+    withr::defer(p$kill())
+    p$poll_io(2000)
+    expect_equal(p$read_output_lines(), "ready")
+
+    res <- chain_clean_call(
+      c_processx_kill,
+      p$.__enclos_env__$private$status,
+      val,
+      "px"
+    )
+    expect_true(res)
+    expect_false(p$is_alive())
+    expect_equal(p$get_exit_status(), -tools::SIGKILL)
+  }
+
+  # Non-scalar grace errors cleanly instead of reading out of bounds
+  p <- process$new(px, c("sleep", "10"))
+  withr::defer(p$kill())
+  expect_error(
+    chain_clean_call(
+      c_processx_kill,
+      p$.__enclos_env__$private$status,
+      numeric(),
+      "px"
+    )
+  )
+})
+
 test_that("can use custom `cleanup_signal`", {
   # https://github.com/r-lib/callr/pull/250
   skip_if_not_installed("callr", "3.7.4")

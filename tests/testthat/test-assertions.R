@@ -118,6 +118,17 @@ test_that("is_existing_file", {
   expect_silent(assert_that(is_existing_file(tmp)))
 })
 
+test_that("is_nonneg_numeric_scalar", {
+  for (x in list(0, 0L, 0.1, 1, 1e9)) {
+    expect_true(is_nonneg_numeric_scalar(x))
+    expect_silent(assert_that(is_nonneg_numeric_scalar(x)))
+  }
+
+  for (x in list(-1, -0.1, Inf, -Inf, NA_real_, NaN, numeric(), c(0, 1), "0")) {
+    expect_false(is_nonneg_numeric_scalar(x))
+  }
+})
+
 test_that("failure messages of other assertions", {
   x <- -1
   expect_snapshot(error = TRUE, {
