@@ -1088,9 +1088,6 @@ int c_processx_kill(SEXP status, double grace, SEXP name) {
       grace_ms = INT_MAX;
     } else {
       grace_ms = (int) ms;
-      if ((double) grace_ms < ms) {
-        grace_ms++;
-      }
       if (grace_ms < 1) {
         grace_ms = 1;
       }
