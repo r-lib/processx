@@ -738,11 +738,12 @@ SEXP processx_wait(SEXP status, SEXP timeout, SEXP name) {
   int ctimeout = INTEGER(timeout)[0];
   const char *cname = isNull(name) ? "???" : CHAR(STRING_ELT(name, 0));
 
-  int ret = c_processx_wait(handle, ctimeout, cname);
+  int ret = c_processx_wait(handle, ctimeout, cname, /* interruptible = */ 1);
   return ScalarLogical(ret);
 }
 
-int c_processx_wait(processx_handle_t *handle, int timeout, const char *name) {
+int c_processx_wait(processx_handle_t *handle, int timeout, const char *name,
+                    int interruptible) {
   struct pollfd fd;
   int ret = 0;
   pid_t pid;
@@ -800,7 +801,9 @@ int c_processx_wait(processx_handle_t *handle, int timeout, const char *name) {
     /* If not a timeout, then we are done */
     if (ret != 0) break;
 
-    R_CheckUserInterrupt();
+    if (interruptible) {
+      R_CheckUserInterrupt();
+    }
 
     /* We also check if the process is alive, because the SIGCHLD is
        not delivered in valgrind :( This also works around the issue
@@ -1091,7 +1094,7 @@ int c_processx_kill(SEXP status, double grace, SEXP name) {
 
   if (grace_ms) {
     KILL_WITH(SIGTERM);
-    if (c_processx_wait(handle, grace_ms, cname)) {
+    if (c_processx_wait(handle, grace_ms, cname, /* interruptible = */ 0)) {
       result = handle->exitcode == -SIGTERM;
       goto cleanup;
     }
