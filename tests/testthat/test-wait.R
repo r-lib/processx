@@ -75,3 +75,28 @@ test_that("no fd leak on unix", {
   expect_equal(res$result$fd1, res$result$fd2)
   expect_s3_class(res$result$err, "interrupt")
 })
+
+test_that("interrupted wait() does not close newly opened file descriptors", {
+  skip_on_os("windows")
+  skip_on_cran()
+
+  px <- get_tool("px")
+  p <- process$new(px, c("sleep", "5"), poll_connection = FALSE)
+  withr::defer(p$kill())
+
+  err <- interrupt_me(p$wait(), after = 0.3)
+  expect_s3_class(err, "interrupt")
+
+  f1 <- withr::local_tempfile()
+  f2 <- withr::local_tempfile()
+  c1 <- conn_create_file(f1, read = FALSE, write = TRUE)
+  c2 <- conn_create_file(f2, read = FALSE, write = TRUE)
+  withr::defer(close(c1))
+  withr::defer(close(c2))
+
+  tools::pskill(p$get_pid(), tools::SIGKILL)
+  retry_until(function() !p$is_alive())
+
+  expect_equal(conn_write(c1, "ok"), raw())
+  expect_equal(conn_write(c2, "ok"), raw())
+})
