@@ -1091,7 +1091,21 @@ int c_processx_kill(SEXP status, double grace, SEXP name) {
 
   if (grace_ms) {
     KILL_WITH(SIGTERM);
-    if (c_processx_wait(handle, grace_ms, cname)) {
+    c_processx_wait(handle, grace_ms, cname);
+    if (!handle->collected) {
+      do {
+        wp = waitpid(pid, &wstat, WNOHANG);
+      } while (wp == -1 && errno == EINTR);
+      if (wp == -1 && errno == ECHILD) {
+        processx__collect_exit_status(status, wp, wstat);
+      } else if (wp == -1) {
+        processx__unblock_sigchld();
+        R_THROW_SYSTEM_ERROR("processx_kill for '%s'", cname);
+      } else if (wp != 0) {
+        processx__collect_exit_status(status, wp, wstat);
+      }
+    }
+    if (handle->collected) {
       result = handle->exitcode == -SIGTERM;
       goto cleanup;
     }
