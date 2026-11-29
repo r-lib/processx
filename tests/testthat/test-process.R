@@ -395,11 +395,11 @@ test_that("kill() validates grace and handles large/edge grace values", {
   }
 })
 
-test_that("c_processx_kill handles invalid/negative/NaN grace safely on Unix", {
+test_that("kill() handles negative, NaN, and empty grace safely", {
   skip_on_os("windows")
   px <- get_tool("px")
 
-  # Negative and NaN grace must not turn into infinite waits in c_processx_wait()
+  # Negative and NaN grace must not turn into infinite waits
   for (val in list(-1, NaN, NA_real_, -Inf)) {
     p <- process$new(
       px,
