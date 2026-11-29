@@ -1103,7 +1103,7 @@ int c_processx_kill(SEXP status, double grace, SEXP name) {
   }                                                                      \
 } while(0)
 
-  if (grace_ms > 0) {
+  if (grace_ms) {
     KILL_WITH(SIGTERM);
     if (c_processx_wait(handle, grace_ms, cname)) {
       result = handle->exitcode == -SIGTERM;
