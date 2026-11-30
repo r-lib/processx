@@ -734,15 +734,15 @@ SEXP processx_pty_close(SEXP status, SEXP name) {
 }
 
 SEXP processx_wait(SEXP status, SEXP timeout, SEXP name) {
-  processx_handle_t *handle = R_ExternalPtrAddr(status);
   int ctimeout = INTEGER(timeout)[0];
   const char *cname = isNull(name) ? "???" : CHAR(STRING_ELT(name, 0));
 
-  int ret = c_processx_wait(handle, ctimeout, cname);
+  int ret = c_processx_wait(status, ctimeout, cname);
   return ScalarLogical(ret);
 }
 
-int c_processx_wait(processx_handle_t *handle, int timeout, const char *name) {
+int c_processx_wait(SEXP status, int timeout, const char *name) {
+  processx_handle_t *handle = R_ExternalPtrAddr(status);
   struct pollfd fd;
   int ret = 0;
   pid_t pid;
@@ -828,13 +828,35 @@ int c_processx_wait(processx_handle_t *handle, int timeout, const char *name) {
   }
 
  cleanup:
+  processx__block_sigchld();
   /* pipe is closed in the on_exit handler */
   handle->waitpipe[0] = -1;
   handle->waitpipe[1] = -1;
 
+  if (!handle->collected) {
+    int wstat, wp;
+    do {
+      wp = waitpid(pid, &wstat, WNOHANG);
+    } while (wp == -1 && errno == EINTR);
+    if (wp == -1 && errno == ECHILD) {
+      processx__collect_exit_status(status, wp, wstat);
+    } else if (wp == -1) {
+      int err = errno;
+      processx__procmask_set(&old);
+      R_THROW_SYSTEM_ERROR_CODE(
+        err,
+        "processx wait error while waiting for '%s'",
+        name
+      );
+    } else if (wp != 0) {
+      processx__collect_exit_status(status, wp, wstat);
+    }
+  }
+
+  int collected = handle->collected;
   processx__procmask_set(&old);
 
-  return ret != 0;
+  return collected;
 }
 
 /* This is similar to `processx_wait`, but a bit simpler, because we
@@ -1091,21 +1113,7 @@ int c_processx_kill(SEXP status, double grace, SEXP name) {
 
   if (grace_ms) {
     KILL_WITH(SIGTERM);
-    c_processx_wait(handle, grace_ms, cname);
-    if (!handle->collected) {
-      do {
-        wp = waitpid(pid, &wstat, WNOHANG);
-      } while (wp == -1 && errno == EINTR);
-      if (wp == -1 && errno == ECHILD) {
-        processx__collect_exit_status(status, wp, wstat);
-      } else if (wp == -1) {
-        processx__unblock_sigchld();
-        R_THROW_SYSTEM_ERROR("processx_kill for '%s'", cname);
-      } else if (wp != 0) {
-        processx__collect_exit_status(status, wp, wstat);
-      }
-    }
-    if (handle->collected) {
+    if (c_processx_wait(status, grace_ms, cname)) {
       result = handle->exitcode == -SIGTERM;
       goto cleanup;
     }
