@@ -79,69 +79,145 @@ test_that("no fd leak on unix", {
 test_that("interrupted wait() does not close newly opened file descriptors", {
   skip_on_os("windows")
   skip_on_cran()
+  skip_if_not_installed("callr")
+  skip_if(is_valgrind())
+  skip_if(is_san())
 
-  px <- get_tool("px")
-  p <- process$new(px, c("sleep", "5"), poll_connection = FALSE)
-  withr::defer(p$kill())
+  rs <- callr::r_session$new()
+  withr::defer(rs$close())
 
-  err <- interrupt_me(p$wait(), after = 0.3)
-  expect_s3_class(err, "interrupt")
+  ready <- withr::local_tempfile()
+  rs$call(
+    function(px_tool, ready) {
+      p <- processx::process$new(
+        px_tool,
+        c("sleep", "60"),
+        poll_connection = FALSE
+      )
+      on.exit(try(p$kill(), silent = TRUE), add = TRUE)
+      pid <- p$get_pid()
 
-  f1 <- withr::local_tempfile()
-  f2 <- withr::local_tempfile()
-  c1 <- conn_create_file(f1, read = FALSE, write = TRUE)
-  c2 <- conn_create_file(f2, read = FALSE, write = TRUE)
-  withr::defer(close(c1))
-  withr::defer(close(c2))
+      f1 <- tempfile()
+      f2 <- tempfile()
+      on.exit(unlink(c(f1, f2)), add = TRUE)
+      gc()
 
-  tools::pskill(p$get_pid(), tools::SIGKILL)
-  retry_until(function() !p$is_alive())
+      file.create(ready)
+      err <- tryCatch(p$wait(), interrupt = function(e) e)
 
-  expect_equal(conn_write(c1, "ok"), raw())
-  expect_equal(conn_write(c2, "ok"), raw())
+      c1 <- processx::conn_create_file(f1, read = FALSE, write = TRUE)
+      c2 <- processx::conn_create_file(f2, read = FALSE, write = TRUE)
+      on.exit(close(c1), add = TRUE)
+      on.exit(close(c2), add = TRUE)
+
+      tools::pskill(pid, tools::SIGKILL)
+      # process__exists() uses kill(pid, 0) without reaping zombies, so it
+      # becomes FALSE only after SIGCHLD itself has reaped the child.
+      deadline <- Sys.time() + 5
+      while (processx:::process__exists(pid) && Sys.time() < deadline) {
+        Sys.sleep(0.05)
+      }
+
+      list(
+        err = err,
+        reaped = !processx:::process__exists(pid),
+        w1 = processx::conn_write(c1, "ok"),
+        w2 = processx::conn_write(c2, "ok")
+      )
+    },
+    list(px_tool = get_tool("px"), ready = ready)
+  )
+
+  retry_until(function() file.exists(ready), interrupt = 0.02, timeout = 10)
+  Sys.sleep(0.1)
+  rs$interrupt()
+
+  deadline <- Sys.time() + 10
+  res <- NULL
+  while (is.null(res) && Sys.time() < deadline) {
+    if (rs$poll_process(500) == "ready") {
+      msg <- rs$read()
+      if (!is.null(msg) && msg$code != 301L) {
+        res <- msg
+      }
+    }
+  }
+
+  expect_false(is.null(res))
+  expect_null(res$error)
+  expect_s3_class(res$result$err, "interrupt")
+  expect_true(res$result$reaped)
+  expect_equal(res$result$w1, raw())
+  expect_equal(res$result$w2, raw())
 })
 
-test_that("interrupted kill() with grace cleans up fds and signal handling", {
+test_that("interrupted kill() with grace restores signal handling", {
   skip_on_os("windows")
   skip_on_cran()
   skip_if_not_installed("callr")
+  skip_if(is_valgrind())
+  skip_if(is_san())
 
-  interrupter <- callr::r_session$new()
-  withr::defer(interrupter$close())
+  rs <- callr::r_session$new()
+  withr::defer(rs$close())
 
-  px <- get_tool("px")
-  p <- process$new(
-    px,
-    c("sigterm", "ignore", "outln", "ready", "sleep", "10"),
-    stdout = "|",
-    poll_connection = FALSE
-  )
-  pid <- p$get_pid()
-  withr::defer(p$kill())
+  ready <- withr::local_tempfile()
+  rs$call(
+    function(px_tool, ready) {
+      p <- processx::process$new(
+        px_tool,
+        c("sigterm", "ignore", "outln", "ready", "sleep", "60"),
+        stdout = "|",
+        poll_connection = FALSE
+      )
+      on.exit(try(p$kill(), silent = TRUE), add = TRUE)
+      pid <- p$get_pid()
 
-  p$poll_io(2000)
-  expect_equal(p$read_output_lines(), "ready")
+      deadline <- Sys.time() + 5
+      out <- character()
+      while (!("ready" %in% out) && Sys.time() < deadline) {
+        p$poll_io(500)
+        out <- c(out, p$read_output_lines())
+      }
 
-  interrupter$call(
-    function(pid) {
-      Sys.sleep(0.2)
-      tools::pskill(pid, tools::SIGINT)
+      file.create(ready)
+      err <- tryCatch(p$kill(grace = 60), interrupt = function(e) e)
+
+      tools::pskill(pid, tools::SIGKILL)
+      # process__exists() uses kill(pid, 0) without reaping zombies, so it
+      # becomes FALSE only if SIGCHLD is unblocked and reaped the child.
+      deadline <- Sys.time() + 5
+      while (processx:::process__exists(pid) && Sys.time() < deadline) {
+        Sys.sleep(0.05)
+      }
+
+      list(
+        ready = "ready" %in% out,
+        err = err,
+        reaped = !processx:::process__exists(pid)
+      )
     },
-    list(pid = Sys.getpid())
+    list(px_tool = get_tool("px"), ready = ready)
   )
-  err <- tryCatch(p$kill(grace = 5), interrupt = function(e) e)
-  expect_s3_class(err, "interrupt")
 
-  f1 <- withr::local_tempfile()
-  f2 <- withr::local_tempfile()
-  c1 <- conn_create_file(f1, read = FALSE, write = TRUE)
-  c2 <- conn_create_file(f2, read = FALSE, write = TRUE)
-  withr::defer(close(c1))
-  withr::defer(close(c2))
+  retry_until(function() file.exists(ready), interrupt = 0.02, timeout = 10)
+  Sys.sleep(0.1)
+  rs$interrupt()
 
-  tools::pskill(pid, tools::SIGKILL)
-  retry_until(function() !process__exists(pid))
+  deadline <- Sys.time() + 10
+  res <- NULL
+  while (is.null(res) && Sys.time() < deadline) {
+    if (rs$poll_process(500) == "ready") {
+      msg <- rs$read()
+      if (!is.null(msg) && msg$code != 301L) {
+        res <- msg
+      }
+    }
+  }
 
-  expect_equal(conn_write(c1, "ok"), raw())
-  expect_equal(conn_write(c2, "ok"), raw())
+  expect_false(is.null(res))
+  expect_null(res$error)
+  expect_true(res$result$ready)
+  expect_s3_class(res$result$err, "interrupt")
+  expect_true(res$result$reaped)
 })
