@@ -746,24 +746,19 @@ SEXP processx_wait(SEXP status, SEXP timeout, SEXP name) {
    waitpid) and collects its exit status if so. Returns 1 if collected,
    0 if still running, or -1 on waitpid error (with errno preserved). */
 static int processx__wait_try_collect(SEXP status, processx_handle_t *handle) {
-  if (handle->collected) {
-    return 1;
-  }
+  if (handle->collected) return 1;
 
-  int wstat, wp;
+  int wstat = 0;
+  pid_t wp;
   do {
     wp = waitpid(handle->pid, &wstat, WNOHANG);
   } while (wp == -1 && errno == EINTR);
 
-  if (wp == -1 && errno == ECHILD) {
-    processx__collect_exit_status(status, wp, wstat);
-  } else if (wp == -1) {
-    return -1;
-  } else if (wp != 0) {
-    processx__collect_exit_status(status, wp, wstat);
-  }
+  if (wp == 0) return 0;
+  if (wp == -1 && errno != ECHILD) return -1;
 
-  return handle->collected;
+  processx__collect_exit_status(status, wp, wstat);
+  return 1;
 }
 
 int c_processx_wait(SEXP status, int timeout, const char *name) {
@@ -793,7 +788,6 @@ int c_processx_wait(SEXP status, int timeout, const char *name) {
 
   /* Make sure this is active, in case another package replaced it... */
   processx__setup_sigchld();
-  processx__block_sigchld();
 
   /* The child may already have exited while SIGCHLD was not handled by us
      (e.g., an unreaped zombie after another package overwrote SIGCHLD). */
@@ -802,11 +796,15 @@ int c_processx_wait(SEXP status, int timeout, const char *name) {
     if (ret == -1) err = errno;
     goto cleanup;
   }
+  if (timeout == 0) {
+    processx__procmask_set(&old);
+    return 0;
+  }
 
   /* Setup the self-pipe that we can poll */
   if (pipe(handle->waitpipe)) {
-    processx__procmask_set(&old);
-    R_THROW_SYSTEM_ERROR("processx error when waiting for '%s'", name);
+    err = errno;
+    goto cleanup;
   }
   fds[0] = handle->waitpipe[0];
   fds[1] = handle->waitpipe[1];
@@ -832,11 +830,10 @@ int c_processx_wait(SEXP status, int timeout, const char *name) {
 
     R_CheckUserInterrupt();
 
-    /* We also check if the process has exited, because the SIGCHLD is
-       not delivered in valgrind :( This also works around the issue
-       of SIGCHLD handler interference, i.e. if another package (like
-       parallel) removes our signal handler. Using waitpid() rather than
-       kill(pid, 0) also handles unreaped zombies and setuid children. */
+    /* We also check if the process has exited, because SIGCHLD is not
+       delivered in valgrind :( This also works around SIGCHLD handler
+       interference, e.g. if another package (like parallel) removes our
+       signal handler. */
     processx__block_sigchld();
     ret = processx__wait_try_collect(status, handle);
     if (ret != 0) {
@@ -856,8 +853,8 @@ int c_processx_wait(SEXP status, int timeout, const char *name) {
   }
 
   if (ret == -1) {
-    R_THROW_SYSTEM_ERROR("processx wait with timeout error while "
-                         "waiting for '%s'", name);
+    err = errno;
+    goto cleanup;
   }
 
  cleanup:
@@ -866,15 +863,14 @@ int c_processx_wait(SEXP status, int timeout, const char *name) {
   handle->waitpipe[0] = -1;
   handle->waitpipe[1] = -1;
 
+  int done = 0;
   if (!err) {
-    int collected = processx__wait_try_collect(status, handle);
-    if (collected == -1) err = errno;
+    done = processx__wait_try_collect(status, handle);
+    if (done == -1) err = errno;
   }
 
-  int done = handle->collected;
-  processx__procmask_set(&old);
-
   if (err) {
+    processx__unblock_sigchld();
     R_THROW_SYSTEM_ERROR_CODE(
       err,
       "processx wait error while waiting for '%s'",
@@ -882,6 +878,7 @@ int c_processx_wait(SEXP status, int timeout, const char *name) {
     );
   }
 
+  processx__procmask_set(&old);
   return done;
 }
 

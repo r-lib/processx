@@ -152,31 +152,30 @@ test_that("wait", {
   skip_other_platforms("unix")
   skip_on_cran()
 
-  opts <- callr::r_session_options(
-    env = c(PROCESSX_NOTIFY_OLD_SIGCHLD = "true")
+  res <- callr::r(
+    function(px_tool) {
+      library(parallel)
+      library(processx)
+
+      px <- process$new(px_tool, c("cat", "<stdin>"), stdin = "|", stdout = "|")
+      on.exit(try(px$kill(), silent = TRUE), add = TRUE)
+
+      mccollect(mcparallel(NULL))
+      Sys.sleep(0.05)
+
+      close(px$get_input_connection())
+      px$poll_io(5000)
+      Sys.sleep(0.05)
+
+      px$wait()
+      list(alive = px$is_alive(), status = px$get_exit_status())
+    },
+    args = list(px_tool = get_tool("px")),
+    timeout = if (is_san()) 60 else 10
   )
-  rs <- callr::r_session$new(opts)
-  withr::defer(rs$close())
 
-  rs$call(function() {
-    library(parallel)
-    library(processx)
-
-    px <- process$new("sleep", "0.3")
-    on.exit(try(px$kill(), silent = TRUE), add = TRUE)
-
-    p <- mcparallel(Sys.sleep(0.6))
-    mccollect(p)
-    Sys.sleep(0.1)
-
-    px$wait()
-    list(alive = px$is_alive(), status = px$get_exit_status())
-  })
-
-  expect_equal(rs$poll_process(5000), "ready")
-  res <- rs$read()
-  expect_false(res$result$alive)
-  expect_true(res$result$status %in% c(0L, NA_integer_))
+  expect_false(res$alive)
+  expect_true(res$status %in% c(0L, NA_integer_))
 })
 
 test_that("SIGCHLD handler", {

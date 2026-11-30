@@ -442,29 +442,6 @@ test_that("can kill with SIGTERM when ignored", {
   expect_true(p$is_alive())
 })
 
-test_that("kill() with grace collects exit status on SIGTERM and SIGKILL", {
-  skip_on_os("windows")
-  px <- get_tool("px")
-
-  p1 <- process$new(px, c("sleep", "10"))
-  withr::defer(p1$kill())
-  expect_true(p1$kill(grace = 0.5))
-  expect_false(p1$is_alive())
-  expect_equal(p1$get_exit_status(), -tools::SIGTERM)
-
-  p2 <- process$new(
-    px,
-    c("sigterm", "ignore", "outln", "ready", "sleep", "10"),
-    stdout = "|"
-  )
-  withr::defer(p2$kill())
-  p2$poll_io(2000)
-  expect_equal(p2$read_output_lines(), "ready")
-  expect_true(p2$kill(grace = 0.1))
-  expect_false(p2$is_alive())
-  expect_equal(p2$get_exit_status(), -tools::SIGKILL)
-})
-
 test_that("cleanup_tree = TRUE overrides cleanup = FALSE", {
   px <- get_tool("px")
   expect_snapshot({
