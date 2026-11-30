@@ -100,3 +100,48 @@ test_that("interrupted wait() does not close newly opened file descriptors", {
   expect_equal(conn_write(c1, "ok"), raw())
   expect_equal(conn_write(c2, "ok"), raw())
 })
+
+test_that("interrupted kill() with grace cleans up fds and signal handling", {
+  skip_on_os("windows")
+  skip_on_cran()
+  skip_if_not_installed("callr")
+
+  interrupter <- callr::r_session$new()
+  withr::defer(interrupter$close())
+
+  px <- get_tool("px")
+  p <- process$new(
+    px,
+    c("sigterm", "ignore", "outln", "ready", "sleep", "10"),
+    stdout = "|",
+    poll_connection = FALSE
+  )
+  pid <- p$get_pid()
+  withr::defer(p$kill())
+
+  p$poll_io(2000)
+  expect_equal(p$read_output_lines(), "ready")
+
+  interrupter$call(
+    function(pid) {
+      Sys.sleep(0.2)
+      tools::pskill(pid, tools::SIGINT)
+    },
+    list(pid = Sys.getpid())
+  )
+  err <- tryCatch(p$kill(grace = 5), interrupt = function(e) e)
+  expect_s3_class(err, "interrupt")
+
+  f1 <- withr::local_tempfile()
+  f2 <- withr::local_tempfile()
+  c1 <- conn_create_file(f1, read = FALSE, write = TRUE)
+  c2 <- conn_create_file(f2, read = FALSE, write = TRUE)
+  withr::defer(close(c1))
+  withr::defer(close(c2))
+
+  tools::pskill(pid, tools::SIGKILL)
+  retry_until(function() !process__exists(pid))
+
+  expect_equal(conn_write(c1, "ok"), raw())
+  expect_equal(conn_write(c2, "ok"), raw())
+})

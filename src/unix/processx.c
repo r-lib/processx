@@ -698,19 +698,19 @@ void processx__collect_exit_status(SEXP status, int retval, int wstat) {
 typedef struct {
   processx_handle_t *handle;
   sigset_t old_mask;
-  int restore_mask;
+  int active;
 } processx__wait_cleanup_t;
 
-static void processx__wait_cleanup(void *ptr) {
-  processx__wait_cleanup_t *data = (processx__wait_cleanup_t *) ptr;
-  if (!data) return;
+static void processx__wait_finish(processx__wait_cleanup_t *data) {
+  if (!data || !data->active) return;
+  data->active = 0;
 
   /* Block SIGCHLD while closing and resetting waitpipe so
      processx__sigchld_callback() cannot race on waitpipe[1]. */
-  sigset_t block, prev;
+  sigset_t block;
   sigemptyset(&block);
   sigaddset(&block, SIGCHLD);
-  sigprocmask(SIG_BLOCK, &block, &prev);
+  sigprocmask(SIG_BLOCK, &block, NULL);
 
   if (data->handle) {
     if (data->handle->waitpipe[0] >= 0) {
@@ -723,12 +723,12 @@ static void processx__wait_cleanup(void *ptr) {
     }
   }
 
-  if (data->restore_mask) {
-    sigprocmask(SIG_SETMASK, &data->old_mask, NULL);
-  } else {
-    sigprocmask(SIG_SETMASK, &prev, NULL);
-  }
+  sigprocmask(SIG_SETMASK, &data->old_mask, NULL);
+}
 
+static void processx__wait_cleanup(void *ptr) {
+  processx__wait_cleanup_t *data = (processx__wait_cleanup_t *) ptr;
+  processx__wait_finish(data);
   free(data);
 }
 
@@ -781,11 +781,11 @@ int c_processx_wait(processx_handle_t *handle, int timeout, const char *name) {
     malloc(sizeof(processx__wait_cleanup_t));
   if (!cleanup_data) R_THROW_SYSTEM_ERROR("Allocating memory when waiting");
   cleanup_data->handle = handle;
-  cleanup_data->restore_mask = 0;
+  cleanup_data->active = 0;
   r_call_on_exit(processx__wait_cleanup, cleanup_data);
 
   processx__block_sigchld_save(&cleanup_data->old_mask);
-  cleanup_data->restore_mask = 1;
+  cleanup_data->active = 1;
 
   if (!handle) {
     ret = 1;
@@ -854,23 +854,7 @@ int c_processx_wait(processx_handle_t *handle, int timeout, const char *name) {
   }
 
  cleanup:
-  /* Block SIGCHLD while closing and resetting waitpipe so
-     processx__sigchld_callback() cannot race on waitpipe[1]. */
-  processx__block_sigchld();
-  if (handle) {
-    if (handle->waitpipe[0] >= 0) {
-      close(handle->waitpipe[0]);
-      handle->waitpipe[0] = -1;
-    }
-    if (handle->waitpipe[1] >= 0) {
-      close(handle->waitpipe[1]);
-      handle->waitpipe[1] = -1;
-    }
-  }
-  cleanup_data->handle = NULL;
-  cleanup_data->restore_mask = 0;
-  processx__procmask_set(&cleanup_data->old_mask);
-
+  processx__wait_finish(cleanup_data);
   return ret != 0;
 }
 
