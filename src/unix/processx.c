@@ -741,11 +741,35 @@ SEXP processx_wait(SEXP status, SEXP timeout, SEXP name) {
   return ScalarLogical(ret);
 }
 
+/* Must be called with SIGCHLD blocked. Checks whether the child has
+   exited (either already collected by SIGCHLD or via non-blocking
+   waitpid) and collects its exit status if so. Returns 1 if collected,
+   0 if still running, or -1 on waitpid error (with errno preserved). */
+static int processx__wait_try_collect(SEXP status, processx_handle_t *handle) {
+  if (handle->collected) {
+    return 1;
+  }
+
+  int wstat, wp;
+  do {
+    wp = waitpid(handle->pid, &wstat, WNOHANG);
+  } while (wp == -1 && errno == EINTR);
+
+  if (wp == -1 && errno == ECHILD) {
+    processx__collect_exit_status(status, wp, wstat);
+  } else if (wp == -1) {
+    return -1;
+  } else if (wp != 0) {
+    processx__collect_exit_status(status, wp, wstat);
+  }
+
+  return handle->collected;
+}
+
 int c_processx_wait(SEXP status, int timeout, const char *name) {
   processx_handle_t *handle = R_ExternalPtrAddr(status);
   struct pollfd fd;
-  int ret = 0;
-  pid_t pid;
+  int ret = 0, err = 0;
   int timeleft = timeout;
 
   int *fds = malloc(sizeof(int) * 2);
@@ -761,8 +785,6 @@ int c_processx_wait(SEXP status, int timeout, const char *name) {
     return 1;
   }
 
-  pid = handle->pid;
-
   /* If we already have the status, then return now. */
   if (handle->collected) {
     processx__procmask_set(&old);
@@ -772,6 +794,14 @@ int c_processx_wait(SEXP status, int timeout, const char *name) {
   /* Make sure this is active, in case another package replaced it... */
   processx__setup_sigchld();
   processx__block_sigchld();
+
+  /* The child may already have exited while SIGCHLD was not handled by us
+     (e.g., an unreaped zombie after another package overwrote SIGCHLD). */
+  ret = processx__wait_try_collect(status, handle);
+  if (ret != 0) {
+    if (ret == -1) err = errno;
+    goto cleanup;
+  }
 
   /* Setup the self-pipe that we can poll */
   if (pipe(handle->waitpipe)) {
@@ -802,15 +832,18 @@ int c_processx_wait(SEXP status, int timeout, const char *name) {
 
     R_CheckUserInterrupt();
 
-    /* We also check if the process is alive, because the SIGCHLD is
+    /* We also check if the process has exited, because the SIGCHLD is
        not delivered in valgrind :( This also works around the issue
        of SIGCHLD handler interference, i.e. if another package (like
-       parallel) removes our signal handler. */
-    ret = kill(pid, 0);
+       parallel) removes our signal handler. Using waitpid() rather than
+       kill(pid, 0) also handles unreaped zombies and setuid children. */
+    processx__block_sigchld();
+    ret = processx__wait_try_collect(status, handle);
     if (ret != 0) {
-      ret = 1;
+      if (ret == -1) err = errno;
       goto cleanup;
     }
+    processx__unblock_sigchld();
 
     if (timeout >= 0) timeleft -= PROCESSX_INTERRUPT_INTERVAL;
   }
@@ -833,30 +866,23 @@ int c_processx_wait(SEXP status, int timeout, const char *name) {
   handle->waitpipe[0] = -1;
   handle->waitpipe[1] = -1;
 
-  if (!handle->collected) {
-    int wstat, wp;
-    do {
-      wp = waitpid(pid, &wstat, WNOHANG);
-    } while (wp == -1 && errno == EINTR);
-    if (wp == -1 && errno == ECHILD) {
-      processx__collect_exit_status(status, wp, wstat);
-    } else if (wp == -1) {
-      int err = errno;
-      processx__procmask_set(&old);
-      R_THROW_SYSTEM_ERROR_CODE(
-        err,
-        "processx wait error while waiting for '%s'",
-        name
-      );
-    } else if (wp != 0) {
-      processx__collect_exit_status(status, wp, wstat);
-    }
+  if (!err) {
+    int collected = processx__wait_try_collect(status, handle);
+    if (collected == -1) err = errno;
   }
 
-  int collected = handle->collected;
+  int done = handle->collected;
   processx__procmask_set(&old);
 
-  return collected;
+  if (err) {
+    R_THROW_SYSTEM_ERROR_CODE(
+      err,
+      "processx wait error while waiting for '%s'",
+      name
+    );
+  }
+
+  return done;
 }
 
 /* This is similar to `processx_wait`, but a bit simpler, because we

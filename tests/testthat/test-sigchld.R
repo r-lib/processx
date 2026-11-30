@@ -148,6 +148,37 @@ test_that("kill", {
   expect_true(res$result$status %in% c(0L, NA_integer_))
 })
 
+test_that("wait", {
+  skip_other_platforms("unix")
+  skip_on_cran()
+
+  opts <- callr::r_session_options(
+    env = c(PROCESSX_NOTIFY_OLD_SIGCHLD = "true")
+  )
+  rs <- callr::r_session$new(opts)
+  withr::defer(rs$close())
+
+  rs$call(function() {
+    library(parallel)
+    library(processx)
+
+    px <- process$new("sleep", "0.3")
+    on.exit(try(px$kill(), silent = TRUE), add = TRUE)
+
+    p <- mcparallel(Sys.sleep(0.6))
+    mccollect(p)
+    Sys.sleep(0.1)
+
+    px$wait()
+    list(alive = px$is_alive(), status = px$get_exit_status())
+  })
+
+  expect_equal(rs$poll_process(5000), "ready")
+  res <- rs$read()
+  expect_false(res$result$alive)
+  expect_true(res$result$status %in% c(0L, NA_integer_))
+})
+
 test_that("SIGCHLD handler", {
   skip_other_platforms("unix")
   skip_on_cran()
