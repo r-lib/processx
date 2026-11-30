@@ -464,6 +464,10 @@ test_that("kill() with grace is interruptible", {
 test_that("cleanup with cleanup_grace completes SIGKILL even if interrupted", {
   skip_on_os("windows")
   skip_on_cran()
+  skip_if_not_installed("callr")
+
+  interrupter <- callr::r_session$new()
+  withr::defer(interrupter$close())
 
   px <- get_tool("px")
   p <- process$new(
@@ -471,15 +475,31 @@ test_that("cleanup with cleanup_grace completes SIGKILL even if interrupted", {
     c("sigterm", "ignore", "outln", "ready", "sleep", "10"),
     stdout = "|",
     cleanup = TRUE,
-    cleanup_grace = 0.5
+    cleanup_grace = 0.8
   )
   pid <- p$get_pid()
   withr::defer(tools::pskill(pid, tools::SIGKILL))
   p$poll_io(2000)
-  expect_equal(p$read_output_lines(), "ready")
+  out <- p$read_output_lines()
+  expect_equal(out, "ready")
 
+  interrupter$call(
+    function(pid) {
+      Sys.sleep(0.2)
+      tools::pskill(pid, tools::SIGINT)
+    },
+    list(pid = Sys.getpid())
+  )
   rm(p)
-  interrupt_me(gc(), after = 0.1)
+  err <- tryCatch(
+    {
+      gc()
+      gc()
+      Sys.sleep(0.05)
+    },
+    interrupt = function(e) e
+  )
+  expect_s3_class(err, "interrupt")
   expect_false(process__exists(pid))
 })
 
