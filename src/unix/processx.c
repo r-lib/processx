@@ -1039,9 +1039,6 @@ SEXP processx_interrupt(SEXP status, SEXP name, SEXP group) {
  */
 
 SEXP processx_kill(SEXP status, SEXP grace, SEXP name) {
-  if (TYPEOF(grace) != REALSXP || LENGTH(grace) != 1) {
-    R_THROW_ERROR("`grace` must be a numeric scalar");
-  }
   return ScalarLogical(c_processx_kill(status, REAL(grace)[0], name));
 }
 
@@ -1082,16 +1079,12 @@ int c_processx_kill(SEXP status, double grace, SEXP name) {
 
   /* It is still running, send a SIGTERM if gracious */
   int grace_ms = 0;
-  if (grace > 0.0) {
-    double ms = grace * 1000.0;
-    if (ms >= INT_MAX) {
-      grace_ms = INT_MAX;
-    } else {
-      grace_ms = (int) ms;
-      if (grace_ms < 1) {
-        grace_ms = 1;
-      }
-    }
+  if (!R_FINITE(grace) && grace > 0.0) {
+    grace_ms = -1;
+  } else if (grace >= INT_MAX / 1000.0) {
+    grace_ms = INT_MAX;
+  } else if (grace > 0.0) {
+    grace_ms = (int) (grace * 1000.0);
   }
 
 #define KILL_WITH(SIG) do {                                              \

@@ -891,10 +891,7 @@ process_interrupt <- function(self, private, group) {
 
 process_kill <- function(self, private, grace, close_connections) {
   "!DEBUG process_kill '`private$get_short_name()`', pid `self$get_pid()`"
-  assert_that(
-    is_nonneg_numeric_scalar(grace),
-    is_flag(close_connections)
-  )
+  assert_that(is_nonneg_numeric_scalar(grace))
   ret <- chain_clean_call(
     c_processx_kill,
     private$status,
