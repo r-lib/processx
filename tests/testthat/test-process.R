@@ -442,7 +442,7 @@ test_that("can kill with SIGTERM when ignored", {
   expect_true(p$is_alive())
 })
 
-test_that("kill() with grace completes SIGKILL even if interrupted", {
+test_that("kill() with grace is interruptible", {
   skip_on_os("windows")
   skip_on_cran()
 
@@ -456,9 +456,9 @@ test_that("kill() with grace completes SIGKILL even if interrupted", {
   p$poll_io(2000)
   expect_equal(p$read_output_lines(), "ready")
 
-  interrupt_me(p$kill(grace = 0.5), after = 0.1)
-  expect_false(p$is_alive())
-  expect_equal(p$get_exit_status(), -tools::SIGKILL)
+  err <- interrupt_me(p$kill(grace = 5), after = 0.2)
+  expect_s3_class(err, "interrupt")
+  expect_true(p$is_alive())
 })
 
 test_that("cleanup with cleanup_grace completes SIGKILL even if interrupted", {
