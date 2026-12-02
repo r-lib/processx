@@ -695,12 +695,41 @@ void processx__collect_exit_status(SEXP status, int retval, int wstat) {
   }
 }
 
+typedef struct {
+  processx_handle_t *handle;
+  sigset_t old_mask;
+  int active;
+} processx__wait_cleanup_t;
+
+static void processx__wait_finish(processx__wait_cleanup_t *data) {
+  if (!data || !data->active) return;
+  data->active = 0;
+
+  /* Called from cleancall exit handlers too, so use sigprocmask() directly
+     rather than throwing helpers (exit handlers must not jump). */
+  if (data->handle->waitpipe[0] >= 0) {
+    /* Block SIGCHLD while closing and resetting waitpipe so
+       processx__sigchld_callback() cannot race on waitpipe[1]. */
+    sigset_t block;
+    sigemptyset(&block);
+    sigaddset(&block, SIGCHLD);
+    sigprocmask(SIG_BLOCK, &block, NULL);
+
+    close(data->handle->waitpipe[0]);
+    data->handle->waitpipe[0] = -1;
+    if (data->handle->waitpipe[1] >= 0) {
+      close(data->handle->waitpipe[1]);
+      data->handle->waitpipe[1] = -1;
+    }
+  }
+
+  sigprocmask(SIG_SETMASK, &data->old_mask, NULL);
+}
+
 static void processx__wait_cleanup(void *ptr) {
-  int *fds = (int*) ptr;
-  if (!fds) return;
-  if (fds[0] >= 0) close(fds[0]);
-  if (fds[1] >= 0) close(fds[1]);
-  free(fds);
+  processx__wait_cleanup_t *data = (processx__wait_cleanup_t *) ptr;
+  processx__wait_finish(data);
+  free(data);
 }
 
 /* In general we need to worry about three asynchronous processes here:
@@ -748,38 +777,35 @@ int c_processx_wait(processx_handle_t *handle, int timeout, const char *name) {
   pid_t pid;
   int timeleft = timeout;
 
-  int *fds = malloc(sizeof(int) * 2);
-  if (!fds) R_THROW_SYSTEM_ERROR("Allocating memory when waiting");
-  fds[0] = fds[1] = -1;
-  r_call_on_exit(processx__wait_cleanup, fds);
-
-  sigset_t old;
-  processx__block_sigchld_save(&old);
-
   if (!handle) {
-    processx__procmask_set(&old);
     return 1;
   }
+
+  processx__wait_cleanup_t *cleanup_data =
+    malloc(sizeof(processx__wait_cleanup_t));
+  if (!cleanup_data) R_THROW_SYSTEM_ERROR("Allocating memory when waiting");
+  cleanup_data->handle = handle;
+  cleanup_data->active = 0;
+  r_call_on_exit(processx__wait_cleanup, cleanup_data);
+
+  processx__block_sigchld_save(&cleanup_data->old_mask);
+  cleanup_data->active = 1;
 
   pid = handle->pid;
 
   /* If we already have the status, then return now. */
   if (handle->collected) {
-    processx__procmask_set(&old);
-    return 1;
+    ret = 1;
+    goto cleanup;
   }
 
   /* Make sure this is active, in case another package replaced it... */
   processx__setup_sigchld();
-  processx__block_sigchld();
 
   /* Setup the self-pipe that we can poll */
   if (pipe(handle->waitpipe)) {
-    processx__procmask_set(&old);
     R_THROW_SYSTEM_ERROR("processx error when waiting for '%s'", name);
   }
-  fds[0] = handle->waitpipe[0];
-  fds[1] = handle->waitpipe[1];
   processx__nonblock_fcntl(handle->waitpipe[0], 1);
   processx__nonblock_fcntl(handle->waitpipe[1], 1);
 
@@ -789,8 +815,6 @@ int c_processx_wait(processx_handle_t *handle, int timeout, const char *name) {
   fd.revents = 0;
 
   processx__unblock_sigchld();
-
-
 
   while (timeout < 0 || timeleft > PROCESSX_INTERRUPT_INTERVAL) {
     do {
@@ -828,12 +852,7 @@ int c_processx_wait(processx_handle_t *handle, int timeout, const char *name) {
   }
 
  cleanup:
-  /* pipe is closed in the on_exit handler */
-  handle->waitpipe[0] = -1;
-  handle->waitpipe[1] = -1;
-
-  processx__procmask_set(&old);
-
+  processx__wait_finish(cleanup_data);
   return ret != 0;
 }
 
@@ -1048,7 +1067,8 @@ int c_processx_kill(SEXP status, double grace, SEXP name) {
   pid_t pid;
   int wstat, wp, result = 0;
 
-  processx__block_sigchld();
+  sigset_t old;
+  processx__block_sigchld_save(&old);
 
   if (!handle) { goto cleanup; }
 
@@ -1070,8 +1090,9 @@ int c_processx_kill(SEXP status, double grace, SEXP name) {
 
   /* Some other error? */
   if (wp == -1) {
-    processx__unblock_sigchld();
-    R_THROW_SYSTEM_ERROR("processx_kill for '%s'", cname);
+    int err = errno;
+    processx__procmask_set(&old);
+    R_THROW_SYSTEM_ERROR_CODE(err, "processx_kill for '%s'", cname);
   }
 
   /* If the process is not running, return (FALSE) */
@@ -1091,14 +1112,18 @@ int c_processx_kill(SEXP status, double grace, SEXP name) {
   int ret = kill(-pid, SIG);                                             \
   if (ret == -1 && (errno == ESRCH || errno == EPERM)) { goto cleanup; } \
   if (ret == -1) {                                                       \
-    processx__unblock_sigchld();                                         \
-    R_THROW_SYSTEM_ERROR("process_kill for '%s'", cname);                \
+    int err = errno;                                                     \
+    processx__procmask_set(&old);                                        \
+    R_THROW_SYSTEM_ERROR_CODE(err, "process_kill for '%s'", cname);      \
   }                                                                      \
 } while(0)
 
   if (grace_ms) {
     KILL_WITH(SIGTERM);
-    if (c_processx_wait(handle, grace_ms, cname)) {
+    processx__procmask_set(&old);
+    int exited = c_processx_wait(handle, grace_ms, cname);
+    processx__block_sigchld();
+    if (exited || handle->collected) {
       result = handle->exitcode == -SIGTERM;
       goto cleanup;
     }
@@ -1121,7 +1146,7 @@ int c_processx_kill(SEXP status, double grace, SEXP name) {
   result = handle->exitcode == - SIGKILL;
 
  cleanup:
-  processx__unblock_sigchld();
+  processx__procmask_set(&old);
   return result;
 }
 

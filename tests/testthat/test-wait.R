@@ -75,3 +75,149 @@ test_that("no fd leak on unix", {
   expect_equal(res$result$fd1, res$result$fd2)
   expect_s3_class(res$result$err, "interrupt")
 })
+
+test_that("interrupted wait() does not close newly opened file descriptors", {
+  skip_on_os("windows")
+  skip_on_cran()
+  skip_if_not_installed("callr")
+  skip_if(is_valgrind())
+  skip_if(is_san())
+
+  rs <- callr::r_session$new()
+  withr::defer(rs$close())
+
+  ready <- withr::local_tempfile()
+  rs$call(
+    function(px_tool, ready) {
+      p <- processx::process$new(
+        px_tool,
+        c("sleep", "60"),
+        poll_connection = FALSE
+      )
+      on.exit(try(p$kill(), silent = TRUE), add = TRUE)
+      pid <- p$get_pid()
+
+      f1 <- tempfile()
+      f2 <- tempfile()
+      on.exit(unlink(c(f1, f2)), add = TRUE)
+      gc()
+
+      file.create(ready)
+      err <- tryCatch(p$wait(), interrupt = function(e) e)
+
+      c1 <- processx::conn_create_file(f1, read = FALSE, write = TRUE)
+      c2 <- processx::conn_create_file(f2, read = FALSE, write = TRUE)
+      on.exit(close(c1), add = TRUE)
+      on.exit(close(c2), add = TRUE)
+
+      tools::pskill(pid, tools::SIGKILL)
+      # process__exists() uses kill(pid, 0) without reaping zombies, so it
+      # becomes FALSE only after SIGCHLD itself has reaped the child.
+      deadline <- Sys.time() + 5
+      while (processx:::process__exists(pid) && Sys.time() < deadline) {
+        Sys.sleep(0.05)
+      }
+
+      list(
+        err = err,
+        reaped = !processx:::process__exists(pid),
+        w1 = processx::conn_write(c1, "ok"),
+        w2 = processx::conn_write(c2, "ok")
+      )
+    },
+    list(px_tool = get_tool("px"), ready = ready)
+  )
+
+  retry_until(function() file.exists(ready), interrupt = 0.02, timeout = 10)
+  Sys.sleep(0.1)
+  rs$interrupt()
+
+  deadline <- Sys.time() + 10
+  res <- NULL
+  while (is.null(res) && Sys.time() < deadline) {
+    if (rs$poll_process(500) == "ready") {
+      msg <- rs$read()
+      if (!is.null(msg) && msg$code != 301L) {
+        res <- msg
+      }
+    }
+  }
+
+  expect_false(is.null(res))
+  expect_null(res$error)
+  expect_s3_class(res$result$err, "interrupt")
+  expect_true(res$result$reaped)
+  expect_equal(res$result$w1, raw())
+  expect_equal(res$result$w2, raw())
+})
+
+test_that("interrupted kill() with grace restores signal handling", {
+  skip_on_os("windows")
+  skip_on_cran()
+  skip_if_not_installed("callr")
+  skip_if(is_valgrind())
+  skip_if(is_san())
+
+  rs <- callr::r_session$new()
+  withr::defer(rs$close())
+
+  ready <- withr::local_tempfile()
+  rs$call(
+    function(px_tool, ready) {
+      p <- processx::process$new(
+        px_tool,
+        c("sigterm", "ignore", "outln", "ready", "sleep", "60"),
+        stdout = "|",
+        poll_connection = FALSE
+      )
+      on.exit(try(p$kill(), silent = TRUE), add = TRUE)
+      pid <- p$get_pid()
+
+      deadline <- Sys.time() + 5
+      out <- character()
+      while (!("ready" %in% out) && Sys.time() < deadline) {
+        p$poll_io(500)
+        out <- c(out, p$read_output_lines())
+      }
+
+      file.create(ready)
+      err <- tryCatch(p$kill(grace = 60), interrupt = function(e) e)
+
+      tools::pskill(pid, tools::SIGKILL)
+      # process__exists() uses kill(pid, 0) without reaping zombies, so it
+      # becomes FALSE only if SIGCHLD is unblocked and reaped the child.
+      deadline <- Sys.time() + 5
+      while (processx:::process__exists(pid) && Sys.time() < deadline) {
+        Sys.sleep(0.05)
+      }
+
+      list(
+        ready = "ready" %in% out,
+        err = err,
+        reaped = !processx:::process__exists(pid)
+      )
+    },
+    list(px_tool = get_tool("px"), ready = ready)
+  )
+
+  retry_until(function() file.exists(ready), interrupt = 0.02, timeout = 10)
+  Sys.sleep(0.1)
+  rs$interrupt()
+
+  deadline <- Sys.time() + 10
+  res <- NULL
+  while (is.null(res) && Sys.time() < deadline) {
+    if (rs$poll_process(500) == "ready") {
+      msg <- rs$read()
+      if (!is.null(msg) && msg$code != 301L) {
+        res <- msg
+      }
+    }
+  }
+
+  expect_false(is.null(res))
+  expect_null(res$error)
+  expect_true(res$result$ready)
+  expect_s3_class(res$result$err, "interrupt")
+  expect_true(res$result$reaped)
+})
