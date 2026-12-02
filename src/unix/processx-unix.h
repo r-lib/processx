@@ -43,8 +43,9 @@ void processx__block_sigchld_save(sigset_t *old);
 void processx__unblock_sigchld(void);
 void processx__procmask_set(sigset_t *set);
 
-int c_processx_wait(processx_handle_t *handle, int timeout, const char *name);
-int c_processx_kill(SEXP status, double grace, SEXP name);
+int c_processx_wait(processx_handle_t *handle, int timeout, const char *name,
+                    int interruptible);
+int c_processx_kill(SEXP status, double grace, SEXP name, int interruptible);
 
 void processx__finalizer(SEXP status);
 

@@ -357,7 +357,7 @@ struct cleanup_kill_data {
 
 SEXP c_processx_kill_data(void *payload) {
   struct cleanup_kill_data *data = (struct cleanup_kill_data *) payload;
-  c_processx_kill(data->status, data->grace, data->name);
+  c_processx_kill(data->status, data->grace, data->name, /* interruptible = */ 0);
   return R_NilValue;
 }
 
@@ -738,11 +738,12 @@ SEXP processx_wait(SEXP status, SEXP timeout, SEXP name) {
   int ctimeout = INTEGER(timeout)[0];
   const char *cname = isNull(name) ? "???" : CHAR(STRING_ELT(name, 0));
 
-  int ret = c_processx_wait(handle, ctimeout, cname);
+  int ret = c_processx_wait(handle, ctimeout, cname, /* interruptible = */ 1);
   return ScalarLogical(ret);
 }
 
-int c_processx_wait(processx_handle_t *handle, int timeout, const char *name) {
+int c_processx_wait(processx_handle_t *handle, int timeout, const char *name,
+                    int interruptible) {
   struct pollfd fd;
   int ret = 0;
   pid_t pid;
@@ -800,7 +801,9 @@ int c_processx_wait(processx_handle_t *handle, int timeout, const char *name) {
     /* If not a timeout, then we are done */
     if (ret != 0) break;
 
-    R_CheckUserInterrupt();
+    if (interruptible) {
+      R_CheckUserInterrupt();
+    }
 
     /* We also check if the process is alive, because the SIGCHLD is
        not delivered in valgrind :( This also works around the issue
@@ -1039,10 +1042,12 @@ SEXP processx_interrupt(SEXP status, SEXP name, SEXP group) {
  */
 
 SEXP processx_kill(SEXP status, SEXP grace, SEXP name) {
-  return ScalarLogical(c_processx_kill(status, REAL(grace)[0], name));
+  return ScalarLogical(
+    c_processx_kill(status, REAL(grace)[0], name, /* interruptible = */ 1)
+  );
 }
 
-int c_processx_kill(SEXP status, double grace, SEXP name) {
+int c_processx_kill(SEXP status, double grace, SEXP name, int interruptible) {
   processx_handle_t *handle = R_ExternalPtrAddr(status);
   const char *cname = isNull(name) ? "???" : CHAR(STRING_ELT(name, 0));
   pid_t pid;
@@ -1098,7 +1103,7 @@ int c_processx_kill(SEXP status, double grace, SEXP name) {
 
   if (grace_ms) {
     KILL_WITH(SIGTERM);
-    if (c_processx_wait(handle, grace_ms, cname)) {
+    if (c_processx_wait(handle, grace_ms, cname, interruptible)) {
       result = handle->exitcode == -SIGTERM;
       goto cleanup;
     }
