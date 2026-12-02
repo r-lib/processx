@@ -199,7 +199,25 @@ test_that("can kill process tree with SIGTERM", {
   })
 
   # rm -rf runs in a forked child; poll until it finishes
-  retry_until(function() !any(dir.exists(temp_dirs)))
+  left <- function() temp_dirs[dir.exists(temp_dirs)]
+  tryCatch(
+    retry_until(function() length(left()) == 0, timeout = 20),
+    error = function(e) {
+      info <- vapply(
+        left(),
+        function(d) {
+          files <- dir(d, recursive = TRUE, all.files = TRUE)
+          paste0(d, ": ", length(files), " files: ", toString(head(files, 10)))
+        },
+        character(1)
+      )
+      stop(
+        "temp dirs not removed:\n",
+        paste0("  ", info, collapse = "\n"),
+        call. = FALSE
+      )
+    }
+  )
   expect_false(any(dir.exists(temp_dirs)))
 })
 
@@ -419,8 +437,11 @@ test_that("can use custom `cleanup_signal`", {
 test_that("process survives SIGTERM when ignored", {
   skip_on_os("windows")
   px <- get_tool("px")
-  p <- process$new(px, c("sigterm", "ignore", "outln", "ready", "sleep", "10"),
-                   stdout = "|")
+  p <- process$new(
+    px,
+    c("sigterm", "ignore", "outln", "ready", "sleep", "10"),
+    stdout = "|"
+  )
   defer(p$kill())
   p$poll_io(1000)
   expect_equal(p$read_output_lines(), "ready")
@@ -432,8 +453,11 @@ test_that("process survives SIGTERM when ignored", {
 test_that("can kill with SIGTERM when ignored", {
   skip_on_os("windows")
   px <- get_tool("px")
-  p <- process$new(px, c("sigterm", "ignore", "outln", "ready", "sleep", "10"),
-                   stdout = "|")
+  p <- process$new(
+    px,
+    c("sigterm", "ignore", "outln", "ready", "sleep", "10"),
+    stdout = "|"
+  )
   defer(p$kill())
   p$poll_io(1000)
   p$read_output_lines()
