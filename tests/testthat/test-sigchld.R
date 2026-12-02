@@ -148,6 +148,36 @@ test_that("kill", {
   expect_true(res$result$status %in% c(0L, NA_integer_))
 })
 
+test_that("wait", {
+  skip_other_platforms("unix")
+  skip_on_cran()
+
+  res <- callr::r(
+    function(px_tool) {
+      library(parallel)
+      library(processx)
+
+      px <- process$new(px_tool, c("cat", "<stdin>"), stdin = "|", stdout = "|")
+      on.exit(try(px$kill(), silent = TRUE), add = TRUE)
+
+      mccollect(mcparallel(NULL))
+      Sys.sleep(0.05)
+
+      close(px$get_input_connection())
+      px$poll_io(5000)
+      Sys.sleep(0.05)
+
+      px$wait()
+      list(alive = px$is_alive(), status = px$get_exit_status())
+    },
+    args = list(px_tool = get_tool("px")),
+    timeout = if (is_san()) 60 else 10
+  )
+
+  expect_false(res$alive)
+  expect_true(res$status %in% c(0L, NA_integer_))
+})
+
 test_that("SIGCHLD handler", {
   skip_other_platforms("unix")
   skip_on_cran()
