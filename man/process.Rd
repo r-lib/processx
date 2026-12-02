@@ -381,8 +381,12 @@ already finished/dead when \code{processx} tried to terminate it).
       \item{\code{grace}}{Grace period in seconds. For \verb{$kill()} on Unix, if it is
 positive, processx first sends \code{SIGTERM}, and sends \code{SIGKILL} if the
 process is still alive after \code{grace} seconds. If it is zero (the
-default), processx sends \code{SIGKILL} right away. Ignored on Windows and
-by \verb{$kill_tree()}.}
+default), processx sends \code{SIGKILL} right away. Positive values are
+rounded down to whole milliseconds, but the shortest wait is 1
+millisecond. Finite values are capped at about 24.8 days
+(\code{.Machine$integer.max} milliseconds). If it is \code{Inf}, processx waits
+for the process to exit after \code{SIGTERM}, without a time limit. Ignored
+on Windows and by \verb{$kill_tree()}.}
       \item{\code{close_connections}}{Whether to close standard input, standard
 output, standard error connections and the poll connection, after
 killing the process.}
@@ -417,8 +421,12 @@ were killed, the names are the names of the processes (e.g. \code{"sleep"},
       \item{\code{grace}}{Grace period in seconds. For \verb{$kill()} on Unix, if it is
 positive, processx first sends \code{SIGTERM}, and sends \code{SIGKILL} if the
 process is still alive after \code{grace} seconds. If it is zero (the
-default), processx sends \code{SIGKILL} right away. Ignored on Windows and
-by \verb{$kill_tree()}.}
+default), processx sends \code{SIGKILL} right away. Positive values are
+rounded down to whole milliseconds, but the shortest wait is 1
+millisecond. Finite values are capped at about 24.8 days
+(\code{.Machine$integer.max} milliseconds). If it is \code{Inf}, processx waits
+for the process to exit after \code{SIGTERM}, without a time limit. Ignored
+on Windows and by \verb{$kill_tree()}.}
       \item{\code{close_connections}}{Whether to close standard input, standard
 output, standard error connections and the poll connection, after
 killing the process.}

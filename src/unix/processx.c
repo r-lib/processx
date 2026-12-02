@@ -5,6 +5,7 @@
 #define _GNU_SOURCE 1
 #endif
 
+#include <limits.h>
 #include <stdlib.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -1079,12 +1080,13 @@ int c_processx_kill(SEXP status, double grace, SEXP name) {
 
   /* It is still running, send a SIGTERM if gracious */
   int grace_ms = 0;
-  if (!R_FINITE(grace) && grace > 0.0) {
+  if (grace == R_PosInf) {
     grace_ms = -1;
   } else if (grace >= INT_MAX / 1000.0) {
     grace_ms = INT_MAX;
   } else if (grace > 0.0) {
     grace_ms = (int) (grace * 1000.0);
+    if (grace_ms == 0) grace_ms = 1;
   }
 
 #define KILL_WITH(SIG) do {                                              \

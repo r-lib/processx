@@ -22,7 +22,6 @@ extern "C" {
 #include <windows.h>
 #else
 #include <unistd.h>
-#include <limits.h>
 #include <stdlib.h>
 #include <errno.h>
 #include <fcntl.h>

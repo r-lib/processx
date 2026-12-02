@@ -17,8 +17,12 @@ dummy_r6 <- function() R6::R6Class
 #' @param grace Grace period in seconds. For `$kill()` on Unix, if it is
 #'   positive, processx first sends `SIGTERM`, and sends `SIGKILL` if the
 #'   process is still alive after `grace` seconds. If it is zero (the
-#'   default), processx sends `SIGKILL` right away. Ignored on Windows and
-#'   by `$kill_tree()`.
+#'   default), processx sends `SIGKILL` right away. Positive values are
+#'   rounded down to whole milliseconds, but the shortest wait is 1
+#'   millisecond. Finite values are capped at about 24.8 days
+#'   (`.Machine$integer.max` milliseconds). If it is `Inf`, processx waits
+#'   for the process to exit after `SIGTERM`, without a time limit. Ignored
+#'   on Windows and by `$kill_tree()`.
 #' @param close_connections Whether to close standard input, standard
 #'   output, standard error connections and the poll connection, after
 #'   killing the process.
