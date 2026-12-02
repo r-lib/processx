@@ -1078,7 +1078,14 @@ int c_processx_kill(SEXP status, double grace, SEXP name) {
   if (wp != 0) { goto cleanup; }
 
   /* It is still running, send a SIGTERM if gracious */
-  int grace_ms = (int)(grace * 1000);
+  int grace_ms = 0;
+  if (!R_FINITE(grace) && grace > 0.0) {
+    grace_ms = -1;
+  } else if (grace >= INT_MAX / 1000.0) {
+    grace_ms = INT_MAX;
+  } else if (grace > 0.0) {
+    grace_ms = (int) (grace * 1000.0);
+  }
 
 #define KILL_WITH(SIG) do {                                              \
   int ret = kill(-pid, SIG);                                             \
