@@ -426,8 +426,12 @@ already finished/dead when <code>processx</code> tried to terminate it).</p><div
 <dd><p>Grace period in seconds. For <code>$kill()</code> on Unix, if it is
 positive, processx first sends <code>SIGTERM</code>, and sends <code>SIGKILL</code> if the
 process is still alive after <code>grace</code> seconds. If it is zero (the
-default), processx sends <code>SIGKILL</code> right away. Ignored on Windows and
-by <code>$kill_tree()</code>.</p></dd>
+default), processx sends <code>SIGKILL</code> right away. Positive values are
+rounded down to whole milliseconds, but the shortest wait is 1
+millisecond. Finite values are capped at about 24.8 days
+(<code>.Machine$integer.max</code> milliseconds). If it is <code>Inf</code>, processx waits
+for the process to exit after <code>SIGTERM</code>, without a time limit. Ignored
+on Windows and by <code>$kill_tree()</code>.</p></dd>
 
       <dt><code>close_connections</code></dt>
 <dd><p>Whether to close standard input, standard
@@ -461,8 +465,12 @@ were killed, the names are the names of the processes (e.g. <code>"sleep"</code>
 <dd><p>Grace period in seconds. For <code>$kill()</code> on Unix, if it is
 positive, processx first sends <code>SIGTERM</code>, and sends <code>SIGKILL</code> if the
 process is still alive after <code>grace</code> seconds. If it is zero (the
-default), processx sends <code>SIGKILL</code> right away. Ignored on Windows and
-by <code>$kill_tree()</code>.</p></dd>
+default), processx sends <code>SIGKILL</code> right away. Positive values are
+rounded down to whole milliseconds, but the shortest wait is 1
+millisecond. Finite values are capped at about 24.8 days
+(<code>.Machine$integer.max</code> milliseconds). If it is <code>Inf</code>, processx waits
+for the process to exit after <code>SIGTERM</code>, without a time limit. Ignored
+on Windows and by <code>$kill_tree()</code>.</p></dd>
 
       <dt><code>close_connections</code></dt>
 <dd><p>Whether to close standard input, standard
@@ -1178,7 +1186,7 @@ the process.</p><div class="section">
 <span class="r-in"><span><span class="va">p</span><span class="op">$</span><span class="fu">is_alive</span><span class="op">(</span><span class="op">)</span></span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> [1] TRUE</span>
 <span class="r-in"><span><span class="va">p</span></span></span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> PROCESS 'sleep', running, pid 4635.</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> PROCESS 'sleep', running, pid 4345.</span>
 <span class="r-in"><span><span class="va">p</span><span class="op">$</span><span class="fu">kill</span><span class="op">(</span><span class="op">)</span></span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> [1] TRUE</span>
 <span class="r-in"><span><span class="va">p</span><span class="op">$</span><span class="fu">is_alive</span><span class="op">(</span><span class="op">)</span></span></span>

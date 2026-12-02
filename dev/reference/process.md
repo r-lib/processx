@@ -481,7 +481,11 @@ except if they have created a new process group (on Unix), or job object
   Grace period in seconds. For `$kill()` on Unix, if it is positive,
   processx first sends `SIGTERM`, and sends `SIGKILL` if the process is
   still alive after `grace` seconds. If it is zero (the default),
-  processx sends `SIGKILL` right away. Ignored on Windows and by
+  processx sends `SIGKILL` right away. Positive values are rounded down
+  to whole milliseconds, but the shortest wait is 1 millisecond. Finite
+  values are capped at about 24.8 days (`.Machine$integer.max`
+  milliseconds). If it is `Inf`, processx waits for the process to exit
+  after `SIGTERM`, without a time limit. Ignored on Windows and by
   `$kill_tree()`.
 
 - `close_connections`:
@@ -515,7 +519,11 @@ processes (e.g. `"sleep"`, `"notepad.exe"`, `"Rterm.exe"`, etc.).
   Grace period in seconds. For `$kill()` on Unix, if it is positive,
   processx first sends `SIGTERM`, and sends `SIGKILL` if the process is
   still alive after `grace` seconds. If it is zero (the default),
-  processx sends `SIGKILL` right away. Ignored on Windows and by
+  processx sends `SIGKILL` right away. Positive values are rounded down
+  to whole milliseconds, but the shortest wait is 1 millisecond. Finite
+  values are capped at about 24.8 days (`.Machine$integer.max`
+  milliseconds). If it is `Inf`, processx waits for the process to exit
+  after `SIGTERM`, without a time limit. Ignored on Windows and by
   `$kill_tree()`.
 
 - `close_connections`:
@@ -1288,7 +1296,7 @@ p <- process$new("sleep", "2")
 p$is_alive()
 #> [1] TRUE
 p
-#> PROCESS 'sleep', running, pid 4635.
+#> PROCESS 'sleep', running, pid 4345.
 p$kill()
 #> [1] TRUE
 p$is_alive()
