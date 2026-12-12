@@ -1,3 +1,13 @@
+# unknown encoding errors instead of crashing
+
+    Code
+      run(px, c("out", "hi"), encoding = "nonsense-encoding")
+    Condition
+      Error in `poll()`:
+      ! ! Native call to `processx_poll` failed
+      Caused by error in `chain_call(c_processx_poll, pollables, type, as.integer(ms))` at poll.R:84:3:
+      ! Unsupported encoding: 'nonsense-encoding' @processx-connection.c:1975 (processx__connection_to_utf8)
+
 # binary=TRUE errors with line callbacks
 
     Code
