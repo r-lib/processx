@@ -182,7 +182,8 @@ test_that("unknown encoding errors instead of crashing", {
   px <- get_tool("px")
   expect_snapshot(
     error = TRUE,
-    run(px, c("out", "hi"), encoding = "nonsense-encoding")
+    run(px, c("out", "hi"), encoding = "nonsense-encoding"),
+    transform = function(x) scrub_c_line(scrub_srcref(x))
   )
 })
 
