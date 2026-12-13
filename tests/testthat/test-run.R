@@ -176,6 +176,17 @@ test_that("redirect stout", {
   expect_equal(readLines(tmp2), "bah")
 })
 
+test_that("unknown encoding errors instead of crashing", {
+  skip_on_cran()
+
+  px <- get_tool("px")
+  expect_snapshot(
+    error = TRUE,
+    run(px, c("out", "hi"), encoding = "nonsense-encoding"),
+    transform = function(x) scrub_c_line(scrub_srcref(x))
+  )
+})
+
 test_that("binary=TRUE captures stdout as raw vector", {
   skip_on_cran()
 

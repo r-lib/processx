@@ -1969,7 +1969,13 @@ static ssize_t processx__connection_to_utf8(processx_connection_t *ccon) {
   outbuf = outbufold = ccon->utf8 + ccon->utf8_data_size;
 
   /* If we this is the first time we are here. */
-  if (! ccon->iconv_ctx) ccon->iconv_ctx = Riconv_open("UTF-8", encoding);
+  if (! ccon->iconv_ctx) {
+    void *ctx = Riconv_open("UTF-8", encoding);
+    if (!ctx || ctx == (void *) -1) {
+      R_THROW_ERROR("Unsupported encoding: '%s'", encoding);
+    }
+    ccon->iconv_ctx = ctx;
+  }
 
   /* If nothing to do, or no space to do more, just return */
   if (inbytesleft == 0 || outbytesleft == 0) return 0;

@@ -176,8 +176,13 @@ scrub_srcref <- function(x) {
   x <- sub(" at cnd-abort.R:[0-9]+:[0-9]+", "", x)
   x <- sub(" at standalone-errors.R:[0-9]+:[0-9]+", "", x)
   x <- sub(" at run.R:[0-9]+:[0-9]+", "", x)
+  x <- sub(" at poll.R:[0-9]+:[0-9]+", "", x)
   x <- sub("\033[90m\033[39m", "", x, fixed = TRUE)
   x
+}
+
+scrub_c_line <- function(x) {
+  sub("([.]c):[0-9]+ ", "\\1:<line> ", x)
 }
 
 transform_tempdir <- function(x) {
@@ -283,4 +288,3 @@ retry_until <- function(fn, interrupt = 0.2, timeout = 5) {
   skip_on_cran()
   stop("timeout")
 }
-

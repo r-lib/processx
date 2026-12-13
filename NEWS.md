@@ -1,5 +1,7 @@
 # processx (development version)
 
+* `run()` and the `process` class now error with "Unsupported encoding" for an unrecognised `encoding` argument, instead of segfaulting (#425).
+
 # processx 3.10.0
 
 * `$kill_tree()` now throws the intended "not supported on this
