@@ -39,7 +39,9 @@
 
     <div class="section level2">
 <h2 class="pkg-version" data-toc-text="development version" id="processx-development-version">processx (development version)<a class="anchor" aria-label="anchor" href="#processx-development-version"></a></h2>
-</div>
+<ul><li>
+<code><a href="../reference/run.html">run()</a></code> and the <code>process</code> class now error with “Unsupported encoding” for an unrecognised <code>encoding</code> argument, instead of segfaulting (<a href="https://github.com/r-lib/processx/issues/425" class="external-link">#425</a>).</li>
+</ul></div>
     <div class="section level2">
 <h2 class="pkg-version" data-toc-text="3.10.0" id="processx-3100">processx 3.10.0<a class="anchor" aria-label="anchor" href="#processx-3100"></a></h2><p class="text-muted">CRAN release: 2026-11-19</p>
 <ul><li><p><code>$kill_tree()</code> now throws the intended “not supported on this platform” error on platforms that the ps package does not support, instead of an internal error about a missing argument.</p></li>

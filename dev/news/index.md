@@ -2,6 +2,11 @@
 
 ## processx (development version)
 
+- [`run()`](http://processx.r-lib.org/dev/reference/run.md) and the
+  `process` class now error with “Unsupported encoding” for an
+  unrecognised `encoding` argument, instead of segfaulting
+  ([\#425](https://github.com/r-lib/processx/issues/425)).
+
 ## processx 3.10.0
 
 CRAN release: 2026-11-19
