@@ -253,17 +253,72 @@ SEXP processx_base64_decode(SEXP array);
 #include <signal.h>
 #include <unistd.h>
 #include <limits.h>
+#include <errno.h>
+#include <fcntl.h>
 
 static char tmpdir_buf[PATH_MAX];
 static char rm_path_buf[PATH_MAX];
 static char *rm_argv[] = { rm_path_buf, "-rf", tmpdir_buf, NULL };
 
+// Debug log for the SIGTERM cleanup, only used in the tests.
+// Set PROCESSX_R_SIGTERM_DEBUG to a file name to turn it on.
+// Everything written from the signal handler must be async-signal-safe.
+static int debug_fd = -1;
+
+static void debug_write(const char *str) {
+  if (debug_fd < 0) return;
+  size_t len = strlen(str);
+  ssize_t ret;
+  do {
+    ret = write(debug_fd, str, len);
+  } while (ret == -1 && errno == EINTR);
+}
+
+static char *debug_itoa(long n, char *end) {
+  int neg = n < 0;
+  unsigned long u = neg ? -(unsigned long) n : (unsigned long) n;
+  *--end = '\0';
+  do {
+    *--end = '0' + (u % 10);
+    u /= 10;
+  } while (u);
+  if (neg) *--end = '-';
+  return end;
+}
+
+// One line, written with a single write() call, so that lines from
+// different processes do not get mixed up in an O_APPEND file.
+static void debug_line(const char *what, long a, long b) {
+  if (debug_fd < 0) return;
+  char line[256], num[32];
+  line[0] = '\0';
+  strcat(line, debug_itoa((long) getpid(), num + sizeof(num)));
+  strcat(line, " ");
+  strcat(line, what);
+  strcat(line, " ");
+  strcat(line, debug_itoa(a, num + sizeof(num)));
+  strcat(line, " ");
+  strcat(line, debug_itoa(b, num + sizeof(num)));
+  strcat(line, "\n");
+  debug_write(line);
+}
+
 static void term_handler(int n) {
+  int saved_errno = errno;
+  debug_line("handler", n, (long) getppid());
   pid_t pid = fork();
   if (pid == 0) {
+    debug_line("child", 0, 0);
     execv(rm_path_buf, rm_argv);
+    debug_line("execv-failed", errno, 0);
     _exit(127);
   }
+  if (pid == -1) {
+    debug_line("fork-failed", errno, 0);
+  } else {
+    debug_line("forked", (long) pid, 0);
+  }
+  errno = saved_errno;
   // Continue signal
   raise(SIGTERM);
 }
@@ -284,10 +339,32 @@ void install_term_handler(void) {
   snprintf(rm_path_buf, sizeof(rm_path_buf), "%s",
            (rm_path && rm_path[0]) ? rm_path : "/bin/rm");
 
+  const char *debug_file = getenv("PROCESSX_R_SIGTERM_DEBUG");
+  if (debug_file && debug_file[0]) {
+    debug_fd = open(
+      debug_file,
+      O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC,
+      0644
+    );
+  }
+
   struct sigaction sig = {{ 0 }};
+  struct sigaction old = {{ 0 }};
   sig.sa_handler = term_handler;
   sig.sa_flags = SA_RESETHAND;
-  sigaction(SIGTERM, &sig, NULL);
+  int ret = sigaction(SIGTERM, &sig, &old);
+
+  if (debug_fd >= 0) {
+    debug_line(
+      "installed",
+      ret == 0 ? 0 : errno,
+      old.sa_handler == SIG_DFL ? 0 : old.sa_handler == SIG_IGN ? 1 : 2
+    );
+    char line[PATH_MAX + 64];
+    snprintf(line, sizeof(line), "%ld tmpdir %s\n", (long) getpid(),
+             tmpdir_buf);
+    debug_write(line);
+  }
 }
 
 #endif // not _WIN32

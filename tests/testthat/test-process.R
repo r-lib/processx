@@ -147,7 +147,12 @@ test_that("can kill process tree with SIGTERM", {
   skip_if(is_ubsan())
   skip_if(is_valgrind())
 
-  withr::local_envvar(c(PROCESSX_R_SIGTERM_CLEANUP = "true"))
+  debug <- tempfile()
+  withr::defer(unlink(debug))
+  withr::local_envvar(c(
+    PROCESSX_R_SIGTERM_CLEANUP = "true",
+    PROCESSX_R_SIGTERM_DEBUG = debug
+  ))
 
   out <- tempfile()
   withr::defer(unlink(out, TRUE, TRUE))
@@ -166,7 +171,11 @@ test_that("can kill process tree with SIGTERM", {
 
     if (!local) {
       file.create(tempfile())
-      cat(paste0(tempdir(), "\n"), file = file, append = TRUE)
+      cat(
+        paste0(recurse, " ", Sys.getpid(), " ", tempdir(), "\n"),
+        file = file,
+        append = TRUE
+      )
 
       # Sleeping prevents the process to receive an EOF in
       # `R_ReadConsole()` (which causes it to quit normally)
@@ -182,14 +191,22 @@ test_that("can kill process tree with SIGTERM", {
   pid <- p$get_pid()
   id <- p$.__enclos_env__$private$tree_id
 
-  temp_dirs <- NULL
+  lines <- NULL
 
   retry_until(function() {
-    temp_dirs <<- readLines(out)
-    length(temp_dirs) == N
+    lines <<- readLines(out)
+    length(lines) == N
   })
+  temp_dirs <- sub("^[0-9]+ [0-9]+ ", "", lines)
 
   ps <- ps::ps_find_tree(id)
+  tree <- vapply(
+    ps,
+    function(p) {
+      paste(ps::ps_pid(p), ps::ps_ppid(p), ps::ps_name(p))
+    },
+    character(1)
+  )
 
   for (p in ps) {
     tools::pskill(ps::ps_pid(p))
@@ -211,9 +228,16 @@ test_that("can kill process tree with SIGTERM", {
         },
         character(1)
       )
+      dbg <- if (file.exists(debug)) readLines(debug) else "<none>"
       stop(
         "temp dirs not removed:\n",
         paste0("  ", info, collapse = "\n"),
+        "\nsessions (level pid tempdir):\n",
+        paste0("  ", lines, collapse = "\n"),
+        "\nkilled (pid ppid name):\n",
+        paste0("  ", tree, collapse = "\n"),
+        "\nSIGTERM debug log:\n",
+        paste0("  ", dbg, collapse = "\n"),
         call. = FALSE
       )
     }
